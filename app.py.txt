@@ -1,0 +1,62 @@
+from flask import Flask, request, send_file, jsonify
+from flask_cors import CORS
+import pikepdf
+import os
+import tempfile
+
+app = Flask(__name__)
+# allow cross origin requests - in production lock this down to your frontend origin
+CORS(app)
+
+# limit upload size to 50 MB
+app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024
+
+def compress_pdf(input_path, output_path):
+    # Open and resave with compressed streams
+    with pikepdf.open(input_path) as pdf:
+        pdf.save(output_path, optimize_version=True, compress_streams=True)
+
+@app.route("/compress", methods=["POST"])
+def compress():
+    if "file" not in request.files:
+        return jsonify({"error": "No file uploaded"}), 400
+
+    file = request.files["file"]
+    if not file.filename.lower().endswith(".pdf"):
+        return jsonify({"error": "Only PDF files allowed"}), 400
+
+    # create temp files
+    input_fd, input_path = tempfile.mkstemp(suffix=".pdf")
+    os.close(input_fd)
+    output_fd, output_path = tempfile.mkstemp(suffix=".pdf")
+    os.close(output_fd)
+
+    file.save(input_path)
+
+    try:
+        compress_pdf(input_path, output_path)
+        # return compressed file, keep original filename with prefix compressed-
+        return send_file(
+            output_path,
+            as_attachment=True,
+            download_name=f"compressed-{file.filename}"
+        )
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+    finally:
+        # cleanup
+        try:
+            os.remove(input_path)
+        except Exception:
+            pass
+        try:
+            os.remove(output_path)
+        except Exception:
+            pass
+
+@app.route("/health", methods=["GET"])
+def health():
+    return "ok", 200
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000)
